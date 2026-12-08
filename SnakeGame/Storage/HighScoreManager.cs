@@ -6,10 +6,10 @@ using SnakeGame.Models;
 namespace SnakeGame.Storage;
 
 /// <summary>
-/// Класс-хранилище рекордов (аналог CEnemyTemplateList из лабы 1).
-/// Список приватный, доступ через методы. Сохранение/загрузка в JSON.
+/// Реализация IScoreStorage на JSON (аналог CEnemyTemplateList из лабы 1).
+/// Список приватный, доступ через методы.
 /// </summary>
-public class HighScoreManager
+public class HighScoreManager : IScoreStorage
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -37,7 +37,7 @@ public class HighScoreManager
             .Max();
     }
 
-    public void SaveToJson(string path)
+    public void Save(string path)
     {
         string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -47,7 +47,7 @@ public class HighScoreManager
         File.WriteAllText(path, json);
     }
 
-    public void LoadFromJson(string path)
+    public void Load(string path)
     {
         // Частая ошибка из лабы 1: проверка File.Exists ОБЯЗАТЕЛЬНА
         if (!File.Exists(path))
@@ -64,7 +64,6 @@ public class HighScoreManager
         }
         catch (JsonException)
         {
-            // Битый файл — не роняем приложение, начинаем с пустого списка
             _scores = new List<HighScore>();
         }
     }

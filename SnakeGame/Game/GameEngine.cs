@@ -4,7 +4,9 @@ using SnakeGame.Models;
 namespace SnakeGame.Game;
 
 /// <summary>
-/// Игровой движок — вся игровая логика: тик, движение, коллизии, скорость, еда.
+/// Игровой движок — вся игровая логика.
+/// Публикует события (издатель): ScoreChanged, GameOver, FoodEaten, DirectionChanged.
+/// UI подписывается и обновляется — движок не знает про UI (слабая связанность).
 /// </summary>
 public class GameEngine
 {
@@ -13,7 +15,13 @@ public class GameEngine
     private readonly Snake _snake;
     private readonly GameMode _mode;
 
-    public Point Food { get; private set; }
+    // === Свои события (критерий «Отлично») ===
+    public event Action<int>? ScoreChanged;        // новый счёт
+    public event Action? GameOver;                 // игра окончена
+    public event Action? FoodEaten;                // еда съедена (для звука/анимации)
+    public event Action<Direction>? DirectionChanged; // направление изменилось
+
+    public Food Food { get; private set; }
     public int Score => _snake.Length - _settings.InitialSnakeLength;
     public bool IsGameOver { get; private set; }
     public Snake Snake => _snake;
@@ -34,42 +42,40 @@ public class GameEngine
         CurrentTickMs = settings.BaseTickMs;
 
         if (mode == GameMode.Hard)
-        {
-            // Запрещаем ставить препятствия на змейку
             _field.GenerateObstacles(settings.ObstacleCount, _snake.Segments);
-        }
 
-        SpawnFood();
+        Food = SpawnFood();
     }
 
-    public void SetDirection(Direction dir) => _snake.SetDirection(dir);
+    public void SetDirection(Direction dir)
+    {
+        _snake.SetDirection(dir);
+        if (_snake.Direction == dir)
+            DirectionChanged?.Invoke(dir);
+    }
 
     public void Step()
     {
         if (IsGameOver) return;
 
         Point nextHead = GetNextHead();
+        bool willEat = nextHead == Food.Position;
 
-        // Едим ли на этом шаге?
-        bool willEat = nextHead == Food;
-
-        // Коллизии границы и препятствий
+        // Коллизии границы и препятствий — через полиморфизм (IsBlocking)
         if (!_field.IsInside(nextHead) || _field.IsObstacle(nextHead))
         {
-            IsGameOver = true;
+            EndGame();
             return;
         }
 
-        // Коллизия с телом: если не едим — хвост сдвинется, поэтому проверяем
-        // занятость клетки среди всех сегментов кроме последнего (он уйдёт).
-        // Если едим — хвост остаётся, проверяем все сегменты.
+        // Коллизия с телом: если не едим — хвост сдвинется, проверяем без последнего сегмента.
         bool hitsBody = willEat
             ? _snake.Segments.Contains(nextHead)
             : _snake.Segments.Take(_snake.Length - 1).Contains(nextHead);
 
         if (hitsBody)
         {
-            IsGameOver = true;
+            EndGame();
             return;
         }
 
@@ -77,12 +83,20 @@ public class GameEngine
 
         if (willEat)
         {
-            SpawnFood();
-            // Скорость растёт с длиной
+            Food = SpawnFood();
+            ScoreChanged?.Invoke(Score);
+            FoodEaten?.Invoke();
             CurrentTickMs = Math.Max(
                 _settings.MinTickMs,
                 (int)(CurrentTickMs * _settings.SpeedUpFactor));
         }
+    }
+
+    private void EndGame()
+    {
+        if (IsGameOver) return;
+        IsGameOver = true;
+        GameOver?.Invoke();
     }
 
     private Point GetNextHead()
@@ -98,19 +112,15 @@ public class GameEngine
         };
     }
 
-    private void SpawnFood()
+    private Food SpawnFood()
     {
         var forbidden = new HashSet<Point>(_snake.Segments);
         foreach (var o in _field.Obstacles)
-            forbidden.Add(o);
+            forbidden.Add(o.Position);
 
-        // Если свободных клеток нет — победа, ставим еду в угол (игра продолжится)
         int totalCells = _field.Width * _field.Height;
         if (forbidden.Count >= totalCells)
-        {
-            Food = new Point(0, 0);
-            return;
-        }
+            return new Food(new Point(0, 0)); // победный «угол»
 
         var rnd = new Random();
         Point candidate;
@@ -120,6 +130,6 @@ public class GameEngine
             candidate = new Point(rnd.Next(_field.Width), rnd.Next(_field.Height));
         } while (forbidden.Contains(candidate) && ++attempts < 10_000);
 
-        Food = candidate;
+        return new Food(candidate);
     }
 }

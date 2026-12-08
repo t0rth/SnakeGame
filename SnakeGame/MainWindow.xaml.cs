@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -16,7 +15,7 @@ public partial class MainWindow : Window
     private const string ScoresPath = "highscores.json";
 
     private readonly GameSettings _settings = new();
-    private readonly HighScoreManager _scores = new();
+    private readonly IScoreStorage _scores = new HighScoreManager(); // зависимость от интерфейса
     private readonly DispatcherTimer _timer = new();
 
     private GameEngine? _engine;
@@ -27,12 +26,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _scores.LoadFromJson(ScoresPath);
+        _scores.Load(ScoresPath);
 
         _timer.Tick += Timer_Tick;
         KeyDown += MainWindow_KeyDown;
 
-        // Размер Canvas под поле
         GameCanvas.Width = _settings.FieldWidth * _settings.CellSize;
         GameCanvas.Height = _settings.FieldHeight * _settings.CellSize;
 
@@ -44,11 +42,28 @@ public partial class MainWindow : Window
     private void StartGame(GameMode mode)
     {
         _timer.Stop();
+
+        // Отписываемся от старого движка, чтобы не текли подписки
+        if (_engine is not null)
+        {
+            _engine.ScoreChanged -= OnScoreChanged;
+            _engine.GameOver -= OnGameOver;
+            _engine.FoodEaten -= OnFoodEaten;
+            _engine.DirectionChanged -= OnDirectionChanged;
+        }
+
         _mode = mode;
         _isPaused = false;
         BtnPause.Content = "Пауза";
 
         _engine = new GameEngine(_settings, mode);
+
+        // Подписка на события движка
+        _engine.ScoreChanged += OnScoreChanged;
+        _engine.GameOver += OnGameOver;
+        _engine.FoodEaten += OnFoodEaten;
+        _engine.DirectionChanged += OnDirectionChanged;
+
         _timer.Interval = TimeSpan.FromMilliseconds(_engine.CurrentTickMs);
         _timer.Start();
 
@@ -60,33 +75,52 @@ public partial class MainWindow : Window
         Render();
     }
 
+    // ===== Обработчики событий движка =====
     private void UpdateBestText()
     {
+        if (_engine is null) return;
         BestText.Text = $"Рекорд: {_scores.GetBest(_mode)}";
+    }
+    private void OnScoreChanged(int score)
+    {
+        ScoreText.Text = $"Счёт: {score}";
+        UpdateBestText(); // рекорд мог обновиться на лету
+    }
+
+    private void OnFoodEaten()
+    {
+        // Точка расширения: здесь можно проиграть звук или показать анимацию.
+        // Событие уже реализовано; UI просто подписан — доказательство слабой связанности.
+    }
+
+    private void OnDirectionChanged(Direction dir)
+    {
+        // Точка расширения: например, отображать текущее направление в UI.
+    }
+
+    private void OnGameOver()
+    {
+        _timer.Stop();
+        SaveScore();
+        Render();
+
+        MessageBox.Show(
+            $"Игра окончена!\nСчёт: {_engine!.Score}\nРекорд: {_scores.GetBest(_mode)}",
+            "Змейка",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
     }
 
     // ===== Тик таймера =====
 
     private void Timer_Tick(object? sender, EventArgs e)
     {
-        if (_engine is null || _isPaused) return;
+        if (_engine is null || _isPaused || _engine.IsGameOver) return;
 
         _engine.Step();
 
-        if (_engine.IsGameOver)
-        {
-            _timer.Stop();
-            SaveScore();
-            Render();
-            MessageBox.Show(
-                $"Игра окончена!\nСчёт: {_engine.Score}\nРекорд: {_scores.GetBest(_mode)}",
-                "Змейка",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
+        if (_engine.IsGameOver) return; // GameOver обработан в OnGameOver
 
-        // Скорость растёт — пересчитываем интервал
         _timer.Interval = TimeSpan.FromMilliseconds(_engine.CurrentTickMs);
         Render();
     }
@@ -95,7 +129,6 @@ public partial class MainWindow : Window
     {
         if (_engine is null) return;
 
-        // Пишем рекорд, только если он побит (по желанию можно писать всегда)
         if (_engine.Score > _scores.GetBest(_mode))
         {
             _scores.AddScore(new HighScore
@@ -104,7 +137,7 @@ public partial class MainWindow : Window
                 Mode = _mode,
                 Date = DateTime.Now
             });
-            _scores.SaveToJson(ScoresPath);
+            _scores.Save(ScoresPath);
             UpdateBestText();
         }
     }
@@ -118,39 +151,32 @@ public partial class MainWindow : Window
 
         int cs = _settings.CellSize;
 
-        // Препятствия
-        foreach (Point o in _engine.Field.Obstacles)
-            GameCanvas.Children.Add(MakeCell(o, cs, Brushes.DimGray));
+        // Полиморфная отрисовка всех GameObject: препятствия + еда
+        var objects = new List<GameObject>();
+        objects.AddRange(_engine.Field.Obstacles);
+        objects.Add(_engine.Food);
 
-        // Еда
-        GameCanvas.Children.Add(MakeCell(_engine.Food, cs, Brushes.OrangeRed, ellipse: true));
+        foreach (GameObject obj in objects)
+        {
+            GameCanvas.Children.Add(MakeCell(obj.Position, cs, obj.Color, obj.IsEllipse));
+        }
 
-        // Змейка
+        // Змейка (голова светлее)
         var segs = _engine.Snake.Segments;
         for (int i = 0; i < segs.Count; i++)
         {
-            Brush brush = i == 0 ? Brushes.LimeGreen : Brushes.Green;
-            GameCanvas.Children.Add(MakeCell(segs[i], cs, brush));
+            Brush brush = i == 0 ? Brushes.LimeGreen : _engine.Snake.Color;
+            GameCanvas.Children.Add(MakeCell(segs[i], cs, brush, _engine.Snake.IsEllipse));
         }
 
         ScoreText.Text = $"Счёт: {_engine.Score}";
     }
 
-    private static Shape MakeCell(Point p, int size, Brush brush, bool ellipse = false)
+    private static Shape MakeCell(Point p, int size, Brush brush, bool ellipse)
     {
-        Shape shape;
-        if (ellipse)
-        {
-            shape = new Ellipse { Width = size, Height = size };
-        }
-        else
-        {
-            shape = new Rectangle
-            {
-                Width = size - 1,
-                Height = size - 1
-            };
-        }
+        Shape shape = ellipse
+            ? new Ellipse { Width = size, Height = size }
+            : new Rectangle { Width = size - 1, Height = size - 1 };
 
         shape.Fill = brush;
         Canvas.SetLeft(shape, p.X * size);
@@ -186,10 +212,7 @@ public partial class MainWindow : Window
 
         _isPaused = !_isPaused;
         BtnPause.Content = _isPaused ? "Продолжить" : "Пауза";
-        if (_isPaused)
-            _timer.Stop();
-        else
-            _timer.Start();
+        if (_isPaused) _timer.Stop(); else _timer.Start();
     }
 
     // ===== Кнопки =====

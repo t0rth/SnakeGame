@@ -1,12 +1,15 @@
 ﻿using System.Windows;
+using System.Windows.Media;
 using SnakeGame.Models;
 
 namespace SnakeGame.Game;
 
 /// <summary>
-/// Змейка. Инкапсуляция: список сегментов приватный, снаружи доступен только для чтения.
+/// Змейка. Наследник GameObject (полиморфизм — своя отрисовка головы),
+/// реализует IMovable (интерфейс движения).
+/// Инкапсуляция: список сегментов приватный, снаружи — только чтение.
 /// </summary>
-public class Snake
+public class Snake : GameObject, IMovable
 {
     private readonly List<Point> _segments;
     private Direction _direction;
@@ -16,7 +19,11 @@ public class Snake
     public int Length => _segments.Count;
     public Direction Direction => _direction;
 
-    public Snake(Point start, int initialLength = 3)
+    // Полиморфизм: змейка рисуется зелёным, не эллипсом.
+    public override Brush Color => Brushes.Green;
+    public override bool IsEllipse => false;
+
+    public Snake(Point start, int initialLength = 3) : base(start)
     {
         if (initialLength < 1)
             throw new ArgumentOutOfRangeException(nameof(initialLength));
@@ -54,6 +61,9 @@ public class Snake
         _segments.Insert(0, newHead);
         if (!grow)
             _segments.RemoveAt(_segments.Count - 1);
+
+        // Обновляем унаследованную Position — теперь она указывает на голову.
+        Position = newHead;
     }
 
     /// <summary>Проверка столкновения головы с телом.</summary>

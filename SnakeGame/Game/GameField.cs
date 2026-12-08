@@ -6,14 +6,18 @@ namespace SnakeGame.Game;
 /// <summary>
 /// Игровое поле: размеры, границы, препятствия.
 /// Список препятствий инкапсулирован — снаружи доступен только для чтения.
+/// Препятствия хранятся как наследники GameObject — единообразная обработка.
 /// </summary>
 public class GameField
 {
-    private readonly List<Point> _obstacles = new();
+    private readonly List<Obstacle> _obstacles = new();
 
     public int Width { get; }
     public int Height { get; }
-    public IReadOnlyList<Point> Obstacles => _obstacles;
+    public IReadOnlyList<Obstacle> Obstacles => _obstacles;
+
+    /// <summary>Позиции препятствий — удобно для HashSet-проверок.</summary>
+    public IEnumerable<Point> ObstaclePositions => _obstacles.Select(o => o.Position);
 
     public GameField(int width, int height)
     {
@@ -26,7 +30,7 @@ public class GameField
     public bool IsInside(Point p) =>
         p.X >= 0 && p.X < Width && p.Y >= 0 && p.Y < Height;
 
-    public bool IsObstacle(Point p) => _obstacles.Contains(p);
+    public bool IsObstacle(Point p) => _obstacles.Any(o => o.Position == p);
 
     /// <summary>
     /// Генерация препятствий. forbidden — клетки, которые нельзя занимать
@@ -45,8 +49,8 @@ public class GameField
         while (_obstacles.Count < count && attempts < maxAttempts)
         {
             var p = new Point(rnd.Next(Width), rnd.Next(Height));
-            if (!forbiddenSet.Contains(p) && !_obstacles.Contains(p))
-                _obstacles.Add(p);
+            if (!forbiddenSet.Contains(p) && !_obstacles.Any(o => o.Position == p))
+                _obstacles.Add(new Obstacle(p));
             attempts++;
         }
     }
